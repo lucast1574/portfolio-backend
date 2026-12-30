@@ -1,13 +1,22 @@
-import { Args, Mutation, Query, Resolver } from '@nestjs/graphql';
-import { UseGuards } from '@nestjs/common';
+import { Args, GqlExecutionContext, Mutation, Query, Resolver } from '@nestjs/graphql';
+import { ExecutionContext, Injectable, UseGuards } from '@nestjs/common';
 import { ProjectsService } from './projects.service';
 import { ProjectType, CreateProjectInput, UpdateProjectInput } from './project.dto';
 import { GqlAuthGuard } from '../auth/gql-auth.guard';
+import { verifiedRepositories, visibleRepositories } from './public-repositories';
 
-const toGql = (p: any, locale: 'es' | 'en' = 'es'): any => {
+@Injectable()
+class ProjectListGuard extends GqlAuthGuard {
+  canActivate(context: ExecutionContext) {
+    const { includeHidden } = GqlExecutionContext.create(context).getArgs();
+    return includeHidden ? super.canActivate(context) : true;
+  }
+}
+
+const toGql = (p: any, locale: string, urls: Set<string> | null, admin = false): ProjectType => {
   if (!p) return null;
   const obj = p.toObject ? p.toObject() : p;
-  const i18nNode = obj.i18n?.[locale] || obj.i18n?.es || obj.i18n?.en || {};
+  const i18nNode = obj.i18n?.[locale === 'en' ? 'en' : 'es'] || obj.i18n?.es || obj.i18n?.en || {};
   return {
     id: obj._id.toString(),
     slug: obj.slug,
@@ -20,7 +29,7 @@ const toGql = (p: any, locale: 'es' | 'en' = 'es'): any => {
       description: i18nNode.description || '',
       longDescription: i18nNode.longDescription || '',
     },
-    repos: obj.repos || [],
+    repos: visibleRepositories(obj.repos || [], urls, admin),
     links: obj.links || {},
     isMobile: obj.isMobile,
     tech: obj.tech || [],
@@ -39,13 +48,13 @@ export class ProjectsResolver {
   constructor(private svc: ProjectsService) {}
 
   @Query(() => [ProjectType])
+  @UseGuards(ProjectListGuard)
   async projects(
     @Args('locale', { defaultValue: 'es' }) locale: string,
     @Args('includeHidden', { defaultValue: false }) includeHidden: boolean,
   ) {
-    const docs = await this.svc.findAll(includeHidden);
-    const loc = (locale === 'en' ? 'en' : 'es') as 'es' | 'en';
-    return docs.map((d) => toGql(d, loc));
+    const [docs, urls] = await Promise.all([this.svc.findAll(includeHidden), verifiedRepositories()]);
+    return docs.map(doc => toGql(doc, locale, urls, includeHidden));
   }
 
   @Query(() => ProjectType, { nullable: true })
@@ -53,15 +62,15 @@ export class ProjectsResolver {
     @Args('idOrSlug') idOrSlug: string,
     @Args('locale', { defaultValue: 'es' }) locale: string,
   ) {
-    const doc = await this.svc.findOne(idOrSlug);
-    return doc ? toGql(doc, (locale === 'en' ? 'en' : 'es') as any) : null;
+    const [doc, urls] = await Promise.all([this.svc.findOne(idOrSlug), verifiedRepositories()]);
+    return toGql(doc, locale, urls);
   }
 
   @Mutation(() => ProjectType)
   @UseGuards(GqlAuthGuard)
   async createProject(@Args('input') input: CreateProjectInput) {
     const doc = await this.svc.create(input);
-    return toGql(doc, 'es');
+    return toGql(doc, 'es', await verifiedRepositories(), true);
   }
 
   @Mutation(() => ProjectType)
@@ -69,7 +78,7 @@ export class ProjectsResolver {
   async updateProject(@Args('input') input: UpdateProjectInput) {
     const { id, ...rest } = input;
     const doc = await this.svc.update(id, rest);
-    return toGql(doc, 'es');
+    return toGql(doc, 'es', await verifiedRepositories(), true);
   }
 
   @Mutation(() => Boolean)
