@@ -19,3 +19,7 @@ SEED_USERNAME=lucas SEED_PASSWORD='xxxx' npm run seed
 npm install
 npm run start:dev
 ```
+
+## Licencia
+
+El código fuente propio se distribuye bajo la [licencia MIT](LICENSE). Quedan fuera de esta licencia las marcas, los logotipos, las fotografías, las capturas de pantalla y los documentos personales, incluidos los CV y las cartas de presentación. Los materiales de terceros conservan sus respectivas licencias.
